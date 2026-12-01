@@ -6,6 +6,7 @@ extends Node3D
 
 const Figure := preload("res://figure.gd")
 const Sfx := preload("res://sfx.gd")
+const FlatUI := preload("res://flat_ui.gd")
 const HANDS := ["left_hand", "right_hand"]
 const STAND := Vector3(0.0, 1.0, -0.4)   # top of the display stand
 const CHARGE_TIME := 1.8
@@ -80,12 +81,18 @@ var stand_tf := Transform3D(Basis(Vector3.UP, -0.5), STAND)
 var rng := RandomNumberGenerator.new()
 var shots_dir := ""
 var sim := false
+var flat := false     # phone / browser: no headset, figure held in front of the camera
+var pitch := 0.0
+var flat_test := ""
+var ui: Control
 
 
 func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--shots="):
 			shots_dir = a.substr(8)
+		if a.begins_with("--flat-shots="):
+			flat_test = a.substr(13)
 	_start_xr()
 	sfx = Sfx.new()
 	add_child(sfx)
@@ -95,6 +102,13 @@ func _ready() -> void:
 	if xr != null:
 		camera = XRCamera3D.new()
 		origin.add_child(camera)
+	elif shots_dir == "":
+		flat = true
+		camera = Camera3D.new()
+		origin.add_child(camera)
+		camera.position = Vector3(0, 1.6, 0)
+		camera.fov = 70.0
+		origin.position = Vector3(0, 0, 0.3)
 	else:
 		camera = Camera3D.new()
 		add_child(camera)
@@ -120,8 +134,20 @@ func _ready() -> void:
 	add_child(figure)
 	figure.transform = stand_tf
 	_build_beam()
+	if flat:
+		var layer := CanvasLayer.new()
+		add_child(layer)
+		ui = FlatUI.new()
+		ui.main = self
+		layer.add_child(ui)
+		hand_ok[1] = true
+		holder = 1
+		_flat_hand()
+		score.visible = false
 	if shots_dir != "":
 		_run_script()
+	elif flat and flat_test != "":
+		_run_flat_test()
 
 
 func _start_xr() -> void:
@@ -129,12 +155,13 @@ func _start_xr() -> void:
 	if xr != null and xr.is_initialized():
 		get_viewport().use_xr = true
 		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
-		var oxr := xr as OpenXRInterface
-		if oxr != null:
-			oxr.session_begun.connect(func() -> void:
-				var rates: Array = oxr.get_available_display_refresh_rates()
+		# OpenXRInterface isn't compiled into the web export, so reach it dynamically
+		var oxr: Object = xr
+		if oxr.has_signal("session_begun"):
+			oxr.connect("session_begun", func() -> void:
+				var rates: Array = oxr.call("get_available_display_refresh_rates")
 				if 90.0 in rates:
-					oxr.display_refresh_rate = 90.0
+					oxr.set("display_refresh_rate", 90.0)
 				Engine.max_fps = 0)
 	else:
 		xr = null
@@ -340,6 +367,9 @@ func _read_xr() -> void:
 
 
 func haptic(i: int, amp: float, secs: float) -> void:
+	if flat and amp >= 0.5:
+		Input.vibrate_handheld(int(secs * 1000.0), amp)
+		return
 	if xr == null or i < 0:
 		return
 	xr.trigger_haptic_pulse("haptic", HANDS[i], 0.0, amp, secs, 0.0)
@@ -355,6 +385,8 @@ func _process(dt: float) -> void:
 	dt = minf(dt, 0.05)
 	_read_xr()
 	_locomotion(dt)
+	if flat:
+		_flat_hand()
 	for i in 2:
 		hand_nodes[i].transform = hand[i]
 		hand_nodes[i].visible = hand_ok[i] and holder != i
@@ -426,7 +458,7 @@ func _process(dt: float) -> void:
 
 ## Left stick walks (head-relative), right stick snap-turns 30 degrees around the head.
 func _locomotion(dt: float) -> void:
-	if xr == null:
+	if sim:
 		return
 	var mv: Vector2 = stick[0]
 	if mv.length() > 0.15:
@@ -448,6 +480,33 @@ func _locomotion(dt: float) -> void:
 		origin.global_transform = t
 	elif absf(tx) < 0.3:
 		snap_ready = true
+
+
+## Flat mode: aim with drags (yaw turns the origin, pitch tilts the camera).
+func look(d: Vector2) -> void:
+	origin.rotate_y(-d.x)
+	pitch = clampf(pitch - d.y, -1.2, 1.2)
+	camera.rotation.x = pitch
+
+
+## Flat mode: the figure is held out at the lower right of the view, aimed at whatever
+## the crosshair is on, so the wave lands where you point.
+func _flat_hand() -> void:
+	var ct := camera.global_transform
+	var hp := ct * Vector3(0.13, -0.19, -0.6)
+	var q := PhysicsRayQueryParameters3D.create(ct.origin, ct.origin - ct.basis.z * 150.0)
+	q.collision_mask = 1
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	var target: Vector3 = hit.position if not hit.is_empty() else ct.origin - ct.basis.z * 150.0
+	var up := ct.basis.y
+	var b := Basis.looking_at(target - hp, up)
+	# the figure stands on the hand 4.5 cm above the grip point; undo that so it sits at hp
+	hp -= b.y * 0.045
+	var inv := origin.global_transform.affine_inverse()
+	hand[1] = inv * Transform3D(Basis(), hp)
+	aim[1] = inv.basis * b
+	grip[1] = 1.0
+	prev_grip[1] = 1.0
 
 
 func _stop_charge() -> void:
@@ -669,4 +728,27 @@ func _run_script() -> void:
 	print("CHECK returned to stand: ", "PASS" if figure.global_position.distance_to(STAND) < 0.01 else "FAIL")
 	fails += int(figure.global_position.distance_to(STAND) >= 0.01)
 	print("RESULT: ", "ALL PASS" if fails == 0 else "%d FAIL" % fails)
+	get_tree().quit()
+
+
+## Phone-mode check: godot-gpu --path . -- --flat-shots=<dir>
+func _run_flat_test() -> void:
+	shots_dir = flat_test
+	DirAccess.make_dir_recursive_absolute(shots_dir)
+	await _wait(0.6)
+	await _shot("f1_start")
+	var d: Vector3 = ((boulders[0].home as Vector3) - camera.global_position).normalized()
+	origin.rotation.y = atan2(-d.x, -d.z)  # aim the crosshair at the near boulder
+	pitch = 0.0
+	look(Vector2(0, -asin(d.y)))
+	await _wait(0.3)
+	ui.btn_idx = 99  # a finger held on POWER
+	await _wait(1.3)
+	await _shot("f2_charging")
+	ui.btn_idx = -1
+	await _wait(0.35)
+	await _shot("f3_fire")
+	await _wait(0.7)
+	await _shot("f4_boom")
+	print("CHECK flat blast: ", "PASS" if blasted >= 1 else "FAIL")
 	get_tree().quit()

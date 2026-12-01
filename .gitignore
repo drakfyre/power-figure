@@ -4,3 +4,7 @@ build/
 *.idsig
 third_party/
 .godot/
+web/
+scratch/
+shots/
+fshots/

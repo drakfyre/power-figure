@@ -32,3 +32,7 @@ openxr/enabled=true
 openxr/foveation_level=3
 openxr/foveation_dynamic=true
 shaders/enabled=true
+
+[input_devices]
+
+pointing/emulate_touch_from_mouse=true
