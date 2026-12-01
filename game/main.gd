@@ -47,6 +47,10 @@ var hand_ok := [false, false]
 var grip := [0.0, 0.0]
 var trigger := [0.0, 0.0]
 var prev_grip := [0.0, 0.0]
+var stick := [Vector2.ZERO, Vector2.ZERO]
+var snap_ready := true
+const WALK_SPEED := 2.0
+const SNAP := deg_to_rad(30.0)
 
 var holder := -1
 var returning := 0.0
@@ -331,6 +335,8 @@ func _read_xr() -> void:
 			continue
 		grip[i] = _f(ct.get_input("grip"))
 		trigger[i] = _f(ct.get_input("trigger"))
+		var st: Variant = ct.get_input("primary")
+		stick[i] = st if st is Vector2 else Vector2.ZERO
 
 
 func haptic(i: int, amp: float, secs: float) -> void:
@@ -348,9 +354,12 @@ func _hand_w(i: int) -> Transform3D:
 func _process(dt: float) -> void:
 	dt = minf(dt, 0.05)
 	_read_xr()
+	_locomotion(dt)
 	for i in 2:
 		hand_nodes[i].transform = hand[i]
 		hand_nodes[i].visible = hand_ok[i] and holder != i
+	if fire_t <= 0.0 and not charging and score.text.begins_with("Grab"):
+		score.text = "Walk: left stick   Turn: right stick\nGrab the figure (grip)\nHold trigger to power up, release to fire!"
 
 	# grab / release
 	for i in 2:
@@ -413,6 +422,32 @@ func _process(dt: float) -> void:
 	figure.update(dt, mode, p)
 	_update_beam(dt)
 	_update_world(dt)
+
+
+## Left stick walks (head-relative), right stick snap-turns 30 degrees around the head.
+func _locomotion(dt: float) -> void:
+	if xr == null:
+		return
+	var mv: Vector2 = stick[0]
+	if mv.length() > 0.15:
+		var b := camera.global_transform.basis
+		var fwd := -b.z
+		fwd.y = 0.0
+		fwd = fwd.normalized()
+		var right := Vector3(-fwd.z, 0, fwd.x)
+		origin.global_position += (right * mv.x + fwd * mv.y) * WALK_SPEED * dt
+	var tx: float = stick[1].x
+	if absf(tx) > 0.7 and snap_ready:
+		snap_ready = false
+		var pivot := camera.global_position
+		var rot := Transform3D(Basis(Vector3.UP, -SNAP * signf(tx)), Vector3.ZERO)
+		var t := origin.global_transform
+		t.origin -= pivot
+		t = rot * t
+		t.origin += pivot
+		origin.global_transform = t
+	elif absf(tx) < 0.3:
+		snap_ready = true
 
 
 func _stop_charge() -> void:
