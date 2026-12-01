@@ -24,6 +24,22 @@ CATS = """<category android:name="android.intent.category.LAUNCHER"/>
 assert '<category android:name="android.intent.category.LAUNCHER"/>' in s
 s = s.replace('<category android:name="android.intent.category.LAUNCHER"/>', CATS, 1)
 
+# Horizon resolves the launcher alias to the real activity (GodotApp) and opens that
+# as a flat 2D app unless it is marked VR itself. Launched from a passthrough Home,
+# the app then ran but stayed hidden behind passthrough, and a headset double tap
+# closed it (2026-12-01). No LAUNCHER category here: that would add a second icon.
+import re
+m = re.search(r'<activity\b[^>]*android:name="com\.godot\.game\.GodotApp"[^>]*/>', s)
+assert m, "GodotApp activity not found (or it already has children): check the VR intent-filter"
+assert 'android:exported="false"' in m[0], "GodotApp's exported flag changed: check the VR intent-filter"
+s = s.replace(m[0], m[0].replace('android:exported="false"', 'android:exported="true"')[:-2] + """>
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="com.oculus.intent.category.VR"/>
+                <category android:name="org.khronos.openxr.intent.category.IMMERSIVE_HMD"/>
+            </intent-filter>
+        </activity>""", 1)
+
 META = """<meta-data android:name="com.oculus.supportedDevices" android:value="quest2|questpro|quest3|quest3s"/>
         <meta-data android:name="org.godotengine.library.version\""""
 s = s.replace('<meta-data android:name="org.godotengine.library.version"', META, 1)
