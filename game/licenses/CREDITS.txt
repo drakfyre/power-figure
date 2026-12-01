@@ -1,0 +1,4 @@
+Power Figure
+All models, shaders and sounds are original and generated in code by Claude for Jazzy.
+Built with Godot Engine (MIT, see godot-LICENSE.txt and godot-thirdparty.txt)
+and the Khronos OpenXR loader (Apache-2.0, see openxr-loader-LICENSE.txt).
